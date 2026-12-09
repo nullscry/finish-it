@@ -149,10 +149,6 @@ impl TextAreaContainer<'_> {
         }
     }
 
-    pub fn is_ok(&self) -> u8 {
-        self.ok as u8
-    }
-
     fn text(&self) -> &str {
         self.text_area
             .lines()
@@ -211,14 +207,7 @@ pub fn reset_text_areas(text_areas: &mut [TextAreaContainer<'static>; 6]) {
 }
 
 pub fn validate_text_areas(text_areas: &[TextAreaContainer<'static>; 6]) -> bool {
-    let ok_sum = text_areas
-        .iter()
-        .map(TextAreaContainer::is_ok)
-        .collect::<Vec<u8>>()
-        .iter()
-        .sum::<u8>();
-
-    ok_sum == text_areas.len() as u8
+    text_areas.iter().all(|ta| ta.ok)
 }
 
 pub fn get_add_err_text() -> Paragraph<'static> {
@@ -284,4 +273,80 @@ pub fn get_add_ok_text() -> Paragraph<'static> {
             .title("Instructions")
             .border_type(BorderType::Plain),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Type `values` into a fresh form, one per box, the way the Add tab does.
+    fn filled_form(values: [&str; 6]) -> [TextAreaContainer<'static>; 6] {
+        let mut form = get_text_areas();
+        for (ta, value) in form.iter_mut().zip(values) {
+            ta.text_area.insert_str(value);
+            ta.validate();
+        }
+        form
+    }
+
+    #[test]
+    fn valid_form_becomes_new_item() {
+        let form = filled_form(["  Books ", "Dune", "YES", "40", "2", "30"]);
+        assert!(validate_text_areas(&form));
+        assert_eq!(
+            new_item_from_text_areas(&form),
+            Some(NewItem {
+                topic: "Books".into(),
+                name: "Dune".into(),
+                isrecurring: true,
+                percentage: 40,
+                timesfinished: 2,
+                daylimit: 30,
+            })
+        );
+    }
+
+    #[test]
+    fn recurring_accepts_y_yes_n_no_in_any_case() {
+        for (answer, expected) in [("y", true), ("Yes", true), ("N", false), ("no", false)] {
+            let form = filled_form(["Books", "Dune", answer, "0", "0", "0"]);
+            assert_eq!(
+                new_item_from_text_areas(&form).map(|item| item.isrecurring),
+                Some(expected),
+                "answer {answer:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_forms_are_rejected() {
+        let cases = [
+            ["", "Dune", "y", "40", "0", "0"],     // empty topic
+            ["Books", "   ", "y", "40", "0", "0"], // blank name
+            ["Books", "Dune", "maybe", "40", "0", "0"],
+            ["Books", "Dune", "y", "101", "0", "0"], // over 100%
+            ["Books", "Dune", "y", "-1", "0", "0"],
+            ["Books", "Dune", "y", "4.5", "0", "0"],
+            ["Books", "Dune", "y", "40", "many", "0"],
+            ["Books", "Dune", "y", "40", "0", "-3"],
+        ];
+        for values in cases {
+            let form = filled_form(values);
+            assert!(!validate_text_areas(&form), "accepted {values:?}");
+            assert_eq!(new_item_from_text_areas(&form), None, "accepted {values:?}");
+        }
+    }
+
+    #[test]
+    fn untouched_form_is_not_valid() {
+        assert!(!validate_text_areas(&get_text_areas()));
+    }
+
+    #[test]
+    fn reset_clears_the_form() {
+        let mut form = filled_form(["Books", "Dune", "y", "40", "0", "0"]);
+        reset_text_areas(&mut form);
+        assert!(form.iter().all(|ta| ta.text().is_empty()));
+        assert!(!validate_text_areas(&form));
+    }
 }

@@ -3,8 +3,9 @@ name = "finish-it"
 version = "0.2.0"
 edition = "2021"
 description = "A TUI application to track whatever it is you'd actually like to finish after starting."
-license = "GPL-3.0"
-keywords = ["tui", "sqlite", "progress-tracker"]
+license = "GPL-3.0-only"
+keywords = ["tui", "sqlite", "progress-tracker", "ratatui"]
+categories = ["command-line-utilities"]
 repository = "https://github.com/nullscry/finish-it"
 
 exclude = [".github/", "assets/", ".gitignore"]

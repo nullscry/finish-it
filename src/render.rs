@@ -213,3 +213,121 @@ pub fn centered_popup(percent_x: u16, height: u16, r: Rect) -> Rect {
         .areas(area);
     area
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::{init_schema, insert_item, NewItem};
+    use crate::Item;
+    use ratatui::{backend::TestBackend, widgets::Clear, Terminal};
+
+    /// Draw with `draw` on a `width` x `height` test terminal and return the
+    /// screen as text, one line per row.
+    fn screen(width: u16, height: u16, draw: impl FnOnce(&mut ratatui::Frame)) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(draw).unwrap();
+        let buffer = terminal.backend().buffer();
+        buffer
+            .content()
+            .chunks(usize::from(width))
+            .map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn items_table_shows_full_headers_and_progress_bar() {
+        // Regression: percentage-based column widths truncated "Completed #"
+        // and cut the 20-cell progress bar short.
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        insert_item(
+            &conn,
+            &NewItem {
+                topic: "Books".into(),
+                name: "Dune".into(),
+                isrecurring: false,
+                percentage: 100,
+                timesfinished: 1,
+                daylimit: 0,
+            },
+        )
+        .unwrap();
+        let mut topics = ListState::default();
+        topics.select(Some(0));
+        let mut items = TableState::default();
+        items.select(Some(0));
+
+        let text = screen(100, 6, |frame| {
+            let (_, _, _, table) =
+                render_topics(&topics, &items, &conn, &ActiveBlock::InstanceBlock);
+            frame.render_stateful_widget(table, frame.area(), &mut items);
+        });
+
+        for header in [
+            "Recurring?",
+            "Completed %",
+            "Completed #",
+            "Days Left",
+            "Created At",
+        ] {
+            assert!(text.contains(header), "missing {header:?} in\n{text}");
+        }
+        assert!(text.contains("Dune"), "{text}");
+        assert!(text.contains(&"█".repeat(20)), "{text}");
+    }
+
+    #[test]
+    fn update_popup_fits_common_terminal_sizes() {
+        // Regression: the popup was 20% of the screen high, which cut off
+        // the line telling you how to save.
+        let item = Item {
+            name: "A book with a fairly long title".into(),
+            topicname: "Books".into(),
+            percentage: 40,
+            ..Item::default()
+        };
+        for (width, height) in [(80, 24), (100, 30), (140, 40)] {
+            let text = screen(width, height, |frame| {
+                let area = centered_popup(70, 9, frame.area());
+                frame.render_widget(Clear, area);
+                frame.render_widget(item.as_update_paragraph(), area);
+            });
+            for hint in ["Tab: complete", "Enter: save   Esc: cancel"] {
+                assert!(
+                    text.contains(hint),
+                    "{width}x{height}: missing {hint:?}\n{text}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn delete_popups_show_how_to_confirm() {
+        let topic = Topic {
+            name: "Things I keep meaning to read".into(),
+        };
+        let item = Item {
+            name: "Dune".into(),
+            ..Item::default()
+        };
+        for (width, height) in [(80, 24), (140, 40)] {
+            let text = screen(width, height, |frame| {
+                let area = centered_popup(70, 6, frame.area());
+                frame.render_widget(topic.as_delete_paragraph(), area);
+            });
+            assert!(
+                text.contains("Hit Enter to Confirm"),
+                "{width}x{height}\n{text}"
+            );
+            let text = screen(width, height, |frame| {
+                let area = centered_popup(70, 6, frame.area());
+                frame.render_widget(item.as_delete_paragraph(), area);
+            });
+            assert!(
+                text.contains("Hit Enter to Confirm"),
+                "{width}x{height}\n{text}"
+            );
+        }
+    }
+}

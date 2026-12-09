@@ -180,11 +180,9 @@ impl Item {
                 self.timesfinished
             ))]),
             Line::from(vec![Span::raw(
-                "Change Progress with <- and -> Arrow Keys. Press Tab to Complete Item for full progression.",
+                "Left/Right: change progress   Tab: complete",
             )]),
-            Line::from(vec![Span::raw(
-                "Press Enter to Update The Progress. Press Esc to Cancel.",
-            )]),
+            Line::from(vec![Span::raw("Enter: save   Esc: cancel")]),
         ];
 
         Paragraph::new(text)
