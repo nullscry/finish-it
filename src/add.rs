@@ -2,13 +2,14 @@ use std::str::FromStr;
 
 use tui_textarea::{CursorMove, TextArea};
 
-use tui::{
+use ratatui::{
     layout::Alignment,
     style::{Color, Modifier, Style},
-    text::{Span, Spans},
+    text::{Line, Span},
     widgets::{Block, BorderType, Borders, Paragraph},
 };
 
+use crate::db::NewItem;
 use crate::Confirm;
 pub enum AreaType {
     UInt,
@@ -94,7 +95,7 @@ impl TextAreaContainer<'_> {
     }
 
     fn validate_value_string(&mut self) -> bool {
-        if !self.text_area.lines()[0].is_empty() {
+        if !self.text().is_empty() {
             self.set_border_ok();
             true
         } else {
@@ -104,7 +105,7 @@ impl TextAreaContainer<'_> {
     }
 
     fn validate_value_float(&mut self) -> bool {
-        match self.text_area.lines()[0].parse::<u8>() {
+        match self.text().parse::<u8>() {
             Ok(x) => match x {
                 0..=100 => {
                     self.set_border_ok();
@@ -123,7 +124,7 @@ impl TextAreaContainer<'_> {
     }
 
     fn validate_value_uint(&mut self) -> bool {
-        match self.text_area.lines()[0].parse::<usize>() {
+        match self.text().parse::<u32>() {
             Ok(_) => {
                 self.set_border_ok();
                 true
@@ -136,7 +137,7 @@ impl TextAreaContainer<'_> {
     }
 
     fn validate_value_confirm(&mut self) -> bool {
-        match Confirm::from_str(&self.text_area.lines()[0]) {
+        match Confirm::from_str(self.text()) {
             Ok(_) => {
                 self.set_border_ok();
                 true
@@ -152,14 +153,11 @@ impl TextAreaContainer<'_> {
         self.ok as u8
     }
 
-    pub fn get_inner_data(&self) -> String {
-        let default_str = String::from("0");
-        let inner_data = self.text_area.lines().get(0).unwrap_or(&default_str).trim();
-
-        match self.area_type {
-            AreaType::Confirm => Confirm::get_confirm_u8_str(inner_data),
-            _ => inner_data.to_string(),
-        }
+    fn text(&self) -> &str {
+        self.text_area
+            .lines()
+            .first()
+            .map_or("", |line| line.trim())
     }
 }
 
@@ -185,6 +183,33 @@ pub fn get_text_areas() -> [TextAreaContainer<'static>; 6] {
     text_areas
 }
 
+/// Turn a completely valid form into a [`NewItem`], or `None` if any field
+/// is missing or invalid.
+pub fn new_item_from_text_areas(text_areas: &[TextAreaContainer<'static>; 6]) -> Option<NewItem> {
+    if !validate_text_areas(text_areas) {
+        return None;
+    }
+    let [topic, name, recurring, percentage, timesfinished, daylimit] = text_areas;
+    Some(NewItem {
+        topic: topic.text().to_string(),
+        name: name.text().to_string(),
+        isrecurring: Confirm::from_str(recurring.text()).ok()? == Confirm::Yes,
+        percentage: percentage.text().parse().ok()?,
+        timesfinished: timesfinished.text().parse().ok()?,
+        daylimit: daylimit.text().parse().ok()?,
+    })
+}
+
+/// Clear the form after an item was added, and focus the first box.
+pub fn reset_text_areas(text_areas: &mut [TextAreaContainer<'static>; 6]) {
+    for ta in text_areas.iter_mut() {
+        ta.clear_text();
+        ta.inactivate();
+        ta.validate();
+    }
+    text_areas[0].activate();
+}
+
 pub fn validate_text_areas(text_areas: &[TextAreaContainer<'static>; 6]) -> bool {
     let ok_sum = text_areas
         .iter()
@@ -198,30 +223,30 @@ pub fn validate_text_areas(text_areas: &[TextAreaContainer<'static>; 6]) -> bool
 
 pub fn get_add_err_text() -> Paragraph<'static> {
     let err_text = vec![
-        Spans::from(vec![Span::raw("Fill out the form to the left")]),
-        Spans::from(vec![Span::raw(
+        Line::from(vec![Span::raw("Fill out the form to the left")]),
+        Line::from(vec![Span::raw(
             "until all the text in the boxes turns green, including this one.",
         )]),
-        Spans::from(vec![Span::raw("")]),
-        Spans::from(vec![Span::raw(
+        Line::from(vec![Span::raw("")]),
+        Line::from(vec![Span::raw(
             "Type out your desired new Item as laid out by the boxes.",
         )]),
-        Spans::from(vec![Span::raw("")]),
-        Spans::from(vec![Span::raw(
+        Line::from(vec![Span::raw("")]),
+        Line::from(vec![Span::raw(
             "The rest all show which values are allowed next to their names.",
         )]),
-        Spans::from(vec![Span::raw("")]),
-        Spans::from(vec![Span::raw("Blank inputs are not accepted.")]),
-        Spans::from(vec![Span::raw("")]),
-        Spans::from(vec![Span::raw(
+        Line::from(vec![Span::raw("")]),
+        Line::from(vec![Span::raw("Blank inputs are not accepted.")]),
+        Line::from(vec![Span::raw("")]),
+        Line::from(vec![Span::raw(
             "Press Enter key when you are done with a box to move on to the next one.",
         )]),
-        Spans::from(vec![Span::raw("Press Esc key to go back one box")]),
-        Spans::from(vec![Span::raw("")]),
-        Spans::from(vec![Span::raw(
+        Line::from(vec![Span::raw("Press Esc key to go back one box")]),
+        Line::from(vec![Span::raw("")]),
+        Line::from(vec![Span::raw(
             "When everything is green and you are given the ok, ",
         )]),
-        Spans::from(vec![Span::raw(
+        Line::from(vec![Span::raw(
             "press Enter key at the last box to add your new item!",
         )]),
     ];
@@ -238,17 +263,17 @@ pub fn get_add_err_text() -> Paragraph<'static> {
 
 pub fn get_add_ok_text() -> Paragraph<'static> {
     let ok_text = vec![
-        Spans::from(vec![Span::raw("")]),
-        Spans::from(vec![Span::raw("")]),
-        Spans::from(vec![Span::raw("Everything is in order!")]),
-        Spans::from(vec![Span::raw("")]),
-        Spans::from(vec![Span::raw("")]),
-        Spans::from(vec![Span::raw("Confirm your item by pressing the Enter key when the last box is selected.")]),
-        Spans::from(vec![Span::raw("")]),
-        Spans::from(vec![Span::raw("")]),
-        Spans::from(vec![Span::raw("You can see your new addition by going back to the Topics screen with Alt+e after adding it.")]),
-        Spans::from(vec![Span::raw("")]),
-        Spans::from(vec![Span::raw("")]),
+        Line::from(vec![Span::raw("")]),
+        Line::from(vec![Span::raw("")]),
+        Line::from(vec![Span::raw("Everything is in order!")]),
+        Line::from(vec![Span::raw("")]),
+        Line::from(vec![Span::raw("")]),
+        Line::from(vec![Span::raw("Confirm your item by pressing the Enter key when the last box is selected.")]),
+        Line::from(vec![Span::raw("")]),
+        Line::from(vec![Span::raw("")]),
+        Line::from(vec![Span::raw("You can see your new addition by going back to the Topics tab (Alt+t or Home) after adding it.")]),
+        Line::from(vec![Span::raw("")]),
+        Line::from(vec![Span::raw("")]),
     ];
     let ok_color = Color::LightGreen;
 

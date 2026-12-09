@@ -1,21 +1,23 @@
 [package]
 name = "finish-it"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-description = "A TUI application to track whatever is that you would actually like to finish after starting."
+description = "A TUI application to track whatever it is you'd actually like to finish after starting."
 license = "GPL-3.0"
 keywords = ["tui", "sqlite", "progress-tracker"]
 repository = "https://github.com/nullscry/finish-it"
 
-# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+exclude = [".github/", "assets/", ".gitignore"]
 
 [dependencies]
-# colored = "2.0.0"
-tui = { version = "0.19.0", default-features = false, features = ['crossterm', 'serde'] }
-crossterm = { version = "0.25", features = [ "serde" ] }
-rusqlite = { version = "0.28.0", features = ["bundled", "chrono"] }
-serde = {version = "1.0", features = ["derive"] }
-serde_json = "1.0"
-chrono = { version = "0.4", features = ["serde"] }
-rand = { version = "0.7.3", default-features = false, features = ["std"] }
-tui-textarea = "0.2.0"
+ratatui = "0.29"
+tui-textarea = "0.7"
+rusqlite = { version = "0.43", features = ["bundled", "chrono"] }
+chrono = "0.4"
+dirs = "7"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+strip = true

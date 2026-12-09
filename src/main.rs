@@ -1,34 +1,30 @@
 use chrono::prelude::*;
-use crossterm::{
-    event::{self, Event as CEvent, KeyCode, KeyEvent, KeyModifiers},
-    terminal::{disable_raw_mode, enable_raw_mode},
+use ratatui::{
+    crossterm::event::{self, Event as CEvent, KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
+    layout::{Alignment, Constraint, Direction, Layout},
+    style::{Color, Modifier, Style},
+    text::{Line, Span},
+    widgets::{Block, BorderType, Borders, Clear, ListState, Paragraph, TableState, Tabs, Wrap},
+    DefaultTerminal,
 };
-use serde::{Deserialize, Serialize};
-use std::io;
+use rusqlite::Connection;
+use std::path::Path;
+use std::str::FromStr;
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
-use std::{fmt, str::FromStr};
-
-use tui::{
-    backend::CrosstermBackend,
-    layout::{Alignment, Constraint, Direction, Layout},
-    style::{Color, Modifier, Style},
-    text::{Span, Spans},
-    widgets::{Block, BorderType, Borders, Cell, Clear, ListState, Paragraph, TableState, Tabs},
-    Terminal,
-};
 
 mod add;
-use add::{get_add_err_text, get_add_ok_text, get_text_areas, validate_text_areas};
+use add::{
+    get_add_err_text, get_add_ok_text, get_text_areas, new_item_from_text_areas, reset_text_areas,
+    validate_text_areas,
+};
 
 mod db;
 use db::*;
 
 mod render;
 use render::*;
-
-use rusqlite::Result;
 
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum ActiveBlock {
@@ -43,23 +39,23 @@ pub enum ActivePopUp {
     None,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Topic {
     name: String,
-    created: DateTime<Utc>,
 }
 
 impl Topic {
-    fn as_delete_paragraph(&self) -> Paragraph {
+    fn as_delete_paragraph(&self) -> Paragraph<'_> {
         let text = vec![
-            Spans::from(vec![Span::raw(format!(
+            Line::from(vec![Span::raw(format!(
                 "Are you sure you want to DELETE Topic {} and ALL ITEMS belonging to this Topic",
-                self.name.to_owned()
+                self.name
             ))]),
-            Spans::from(vec![Span::raw("Hit Enter to Confirm or Esc to cancel")]),
+            Line::from(vec![Span::raw("Hit Enter to Confirm or Esc to cancel")]),
         ];
 
-        let block = Paragraph::new(text)
+        Paragraph::new(text)
+            .wrap(Wrap { trim: true })
             .style(Style::default().fg(Color::LightCyan))
             .alignment(Alignment::Center)
             .block(
@@ -68,36 +64,26 @@ impl Topic {
                     .style(Style::default().fg(Color::White))
                     .title("Delete Topic")
                     .border_type(BorderType::Plain),
-            );
-        block
+            )
     }
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Item {
-    id: usize,
+    id: i64,
     name: String,
     topicname: String,
     isrecurring: u8,
     percentage: u8,
-    timesfinished: usize,
-    daylimit: usize,
+    timesfinished: u32,
+    daylimit: u32,
     created: DateTime<Utc>,
 }
 
-#[derive(PartialEq)]
+#[derive(Debug, PartialEq)]
 enum Confirm {
     No,
     Yes,
-}
-
-impl From<Confirm> for usize {
-    fn from(input: Confirm) -> usize {
-        match input {
-            Confirm::No => 0,
-            Confirm::Yes => 1,
-        }
-    }
 }
 
 impl FromStr for Confirm {
@@ -112,41 +98,10 @@ impl FromStr for Confirm {
     }
 }
 
-impl fmt::Display for Confirm {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        match self {
-            Confirm::No => write!(f, "N"),
-            Confirm::Yes => write!(f, "Y"),
-        }
-    }
-}
-
-impl Default for Confirm {
-    fn default() -> Self {
-        Confirm::No
-    }
-}
-
-impl Confirm {
-    fn get_confirm_str(data: &str) -> String {
-        Confirm::from_str(data).unwrap_or_default().to_string()
-    }
-
-    fn get_confirm_u8_str(data: &str) -> String {
-        let integer_str: usize = Confirm::from_str(data).unwrap_or_default().into();
-        integer_str.to_string()
-    }
-}
-
 impl Item {
     pub fn get_dot_vec(&self) -> String {
-        let p = self.percentage as usize;
-        let p = p / 5;
-        let r = 20 - p;
-
-        let filled = "█".repeat(p);
-        let remaining = "░".repeat(r);
-        [filled, remaining].concat()
+        let filled = (self.percentage.min(100) / 5) as usize;
+        ["█".repeat(filled), "░".repeat(20 - filled)].concat()
     }
 
     fn increment_one(&mut self) {
@@ -163,7 +118,8 @@ impl Item {
                 if self.percentage + 1 < 100 {
                     self.percentage += 1;
                 } else {
-                    self.percentage = 1;
+                    // Reaching 100% counts as one completion and starts over.
+                    self.percentage = 0;
                     self.timesfinished += 1;
                 }
             }
@@ -184,7 +140,8 @@ impl Item {
                 _ => match self.percentage.checked_sub(1) {
                     Some(n) => self.percentage = n,
                     None => {
-                        self.percentage = 100;
+                        // Undo the last completion: back to 99%.
+                        self.percentage = 99;
                         self.timesfinished -= 1;
                     }
                 },
@@ -207,29 +164,31 @@ impl Item {
         };
     }
 
-    fn as_update_paragraph(&self) -> Paragraph {
+    fn as_update_paragraph(&self) -> Paragraph<'_> {
         let text = vec![
-            Spans::from(vec![Span::raw(self.topicname.to_owned())]),
-            Spans::from(vec![Span::raw(self.name.to_owned())]),
-            Spans::from(vec![Span::raw("")]),
-            Spans::from(vec![Span::raw(format!(
-                "{} : {:.1}",
+            Line::from(vec![Span::raw(self.topicname.as_str())]),
+            Line::from(vec![Span::raw(self.name.as_str())]),
+            Line::from(vec![Span::raw("")]),
+            Line::from(vec![Span::raw(format!(
+                "{} : {}",
                 self.get_dot_vec(),
                 self.percentage
             ))]),
-            Spans::from(vec![Span::raw(format!(
+            Line::from(vec![Span::raw(format!(
                 "Is Recurring? = {}  Times Finished = {}",
-                self.isrecurring, self.timesfinished
+                if self.isrecurring == 1 { "Yes" } else { "No" },
+                self.timesfinished
             ))]),
-            Spans::from(vec![Span::raw(
+            Line::from(vec![Span::raw(
                 "Change Progress with <- and -> Arrow Keys. Press Tab to Complete Item for full progression.",
             )]),
-            Spans::from(vec![Span::raw(
+            Line::from(vec![Span::raw(
                 "Press Enter to Update The Progress. Press Esc to Cancel.",
             )]),
         ];
 
-        let block = Paragraph::new(text)
+        Paragraph::new(text)
+            .wrap(Wrap { trim: true })
             .style(Style::default().fg(Color::LightCyan))
             .alignment(Alignment::Center)
             .block(
@@ -238,18 +197,18 @@ impl Item {
                     .style(Style::default().fg(Color::White))
                     .title("Update Progress")
                     .border_type(BorderType::Plain),
-            );
-        block
+            )
     }
 
-    fn as_delete_paragraph(&self) -> Paragraph {
+    fn as_delete_paragraph(&self) -> Paragraph<'_> {
         let text = vec![
-            Spans::from(vec![Span::raw("Are you sure you want to DELETE:")]),
-            Spans::from(vec![Span::raw(self.name.to_owned())]),
-            Spans::from(vec![Span::raw("Hit Enter to Confirm or Esc to Cancel")]),
+            Line::from(vec![Span::raw("Are you sure you want to DELETE:")]),
+            Line::from(vec![Span::raw(self.name.as_str())]),
+            Line::from(vec![Span::raw("Hit Enter to Confirm or Esc to Cancel")]),
         ];
 
-        let block = Paragraph::new(text)
+        Paragraph::new(text)
+            .wrap(Wrap { trim: true })
             .style(Style::default().fg(Color::LightCyan))
             .alignment(Alignment::Center)
             .block(
@@ -258,32 +217,15 @@ impl Item {
                     .style(Style::default().fg(Color::White))
                     .title("Delete Item")
                     .border_type(BorderType::Plain),
-            );
-        block
-    }
-
-    #[allow(dead_code)]
-    fn as_cells(&self) -> Vec<Cell> {
-        vec![
-            Cell::from(Span::raw(self.id.to_string())),
-            Cell::from(Span::raw(self.name.to_string())),
-            Cell::from(Span::raw(self.get_dot_vec())),
-            Cell::from(Span::raw(Confirm::get_confirm_str(
-                &self.isrecurring.to_string(),
-            ))),
-            Cell::from(Span::raw(self.percentage.to_string())),
-            Cell::from(Span::raw(self.timesfinished.to_string())),
-            Cell::from(Span::raw(self.days_left())),
-            Cell::from(Span::raw(self.created.to_string())),
-        ]
+            )
     }
 
     fn days_left(&self) -> String {
         if self.daylimit == 0 {
             return String::from("N/A");
         }
-        let days_passed = DateTime::signed_duration_since(chrono::offset::Utc::now(), self.created);
-        let days_remaining = self.daylimit as i64 - days_passed.num_days();
+        let days_passed = Utc::now().signed_duration_since(self.created);
+        let days_remaining = i64::from(self.daylimit) - days_passed.num_days();
         days_remaining.to_string()
     }
 }
@@ -311,9 +253,24 @@ impl From<MenuItem> for usize {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let conn = get_db_connection()?;
-    enable_raw_mode().expect("can run in raw mode");
+    let db_path = default_db_path();
+    if migrate_legacy_db(Path::new("var/fit.db"), &db_path)? {
+        eprintln!("Copied var/fit.db to {}", db_path.display());
+    }
+    let conn = open_db(&db_path)?;
 
+    // Sets up raw mode and the alternate screen, and restores the terminal
+    // on panic. `restore` undoes it however `run` ends.
+    let mut terminal = ratatui::init();
+    let result = run(&mut terminal, &conn);
+    ratatui::restore();
+    result
+}
+
+fn run(
+    terminal: &mut DefaultTerminal,
+    conn: &Connection,
+) -> Result<(), Box<dyn std::error::Error>> {
     let (tx, rx) = mpsc::channel();
     let tick_rate = Duration::from_millis(200);
     thread::spawn(move || {
@@ -324,23 +281,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .unwrap_or_else(|| Duration::from_secs(0));
 
             if event::poll(timeout).expect("poll works") {
-                if let CEvent::Key(key) = event::read().expect("can read topics") {
-                    tx.send(Event::Input(key)).expect("can send topics");
+                if let CEvent::Key(key) = event::read().expect("can read events") {
+                    // Windows also reports key releases; only act on presses.
+                    if key.kind == KeyEventKind::Press && tx.send(Event::Input(key)).is_err() {
+                        return;
+                    }
                 }
             }
 
-            if last_tick.elapsed() >= tick_rate && tx.send(Event::Tick).is_ok() {
+            if last_tick.elapsed() >= tick_rate {
+                if tx.send(Event::Tick).is_err() {
+                    return;
+                }
                 last_tick = Instant::now();
             }
         }
     });
 
-    let stdout = io::stdout();
-    let backend = CrosstermBackend::new(stdout);
-    let mut terminal = Terminal::new(backend)?;
-    terminal.clear()?;
-
-    let menu_titles = vec!["Home", "Topics", "Add", "Quit"];
+    let menu_titles = ["Home", "Topics", "Add", "Quit"];
 
     let mut active_menu_item = MenuItem::Home;
     let mut active_block = ActiveBlock::Event;
@@ -353,8 +311,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut item_count = 0;
 
-    // let topics = read_topics_from_db(&conn).expect("can fetch Topic list");
-
     let mut text_areas = get_text_areas();
 
     let mut add_given_ok = false;
@@ -362,14 +318,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut which: usize = 0;
 
     let mut active_popup = ActivePopUp::None;
-    // let mut progress_amount: f64 = 0.0;
     let mut selected_item = Item::default();
     let mut selected_topic = Topic::default();
 
     loop {
-        terminal.draw(|rect| {
-            // let selected_item: &Item;
-            let size = rect.size();
+        terminal.draw(|frame| {
+            let size = frame.area();
             let chunks = Layout::default()
                 .direction(Direction::Vertical)
                 .margin(2)
@@ -398,7 +352,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .iter()
                 .map(|t| {
                     let (first, rest) = t.split_at(1);
-                    Spans::from(vec![
+                    Line::from(vec![
                         Span::styled(
                             first,
                             Style::default()
@@ -408,19 +362,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         Span::styled(rest, Style::default().fg(Color::White)),
                     ])
                 })
-                .collect();
+                .collect::<Vec<Line>>();
 
             let tabs = Tabs::new(menu)
-                .select(active_menu_item.into())
+                .select(usize::from(active_menu_item))
                 .block(Block::default().title("Menu").borders(Borders::ALL))
                 .style(Style::default().fg(Color::White))
                 .highlight_style(Style::default().fg(Color::Yellow))
                 .divider(Span::raw("|"));
 
-            rect.render_widget(tabs, chunks[0]);
+            frame.render_widget(tabs, chunks[0]);
 
             match active_menu_item {
-                MenuItem::Home => rect.render_widget(render_home(), chunks[1]),
+                MenuItem::Home => frame.render_widget(render_home(), chunks[1]),
                 MenuItem::Instances => {
                     let topic_chunks = Layout::default()
                         .direction(Direction::Horizontal)
@@ -428,31 +382,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             [Constraint::Percentage(20), Constraint::Percentage(80)].as_ref(),
                         )
                         .split(chunks[1]);
-                    let (left, selected_item_, selected_topic_, right) = render_topics(&topic_list_state, &item_list_state, &conn, &active_block);
+                    let (left, selected_item_, selected_topic_, right) = render_topics(&topic_list_state, &item_list_state, conn, &active_block);
 
-                    rect.render_stateful_widget(left, topic_chunks[0], &mut topic_list_state);
-                    rect.render_stateful_widget(right, topic_chunks[1], &mut item_list_state);
+                    frame.render_stateful_widget(left, topic_chunks[0], &mut topic_list_state);
+                    frame.render_stateful_widget(right, topic_chunks[1], &mut item_list_state);
                     match (active_block, active_popup) {
                         (ActiveBlock::InstanceBlock, ActivePopUp::Update) => {
                             let block = selected_item.as_update_paragraph();
-
-                            let area = centered_rect(60, 20, size);
-                            rect.render_widget(Clear, area);
-                            rect.render_widget(block, area);
+                            let area = centered_popup(70, 9, size);
+                            frame.render_widget(Clear, area);
+                            frame.render_widget(block, area);
                         }
 
                         (ActiveBlock::InstanceBlock, ActivePopUp::Delete) => {
                             let block = selected_item.as_delete_paragraph();
-                            let area = centered_rect(60, 20, size);
-                            rect.render_widget(Clear, area);
-                            rect.render_widget(block, area);
+                            let area = centered_popup(70, 6, size);
+                            frame.render_widget(Clear, area);
+                            frame.render_widget(block, area);
                         }
 
                         (ActiveBlock::Event, ActivePopUp::Delete) => {
                             let block = selected_topic.as_delete_paragraph();
-                            let area = centered_rect(60, 20, size);
-                            rect.render_widget(Clear, area);
-                            rect.render_widget(block, area);
+                            let area = centered_popup(70, 6, size);
+                            frame.render_widget(Clear, area);
+                            frame.render_widget(block, area);
                         }
 
                         (ActiveBlock::Event, ActivePopUp::Update) => {}
@@ -488,19 +441,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             .as_ref(),
                         )
                         .split(cols[0]);
-                    for (ta, chunk) in text_areas.iter().zip(layout_cols) {
-                        let widget = ta.text_area.widget();
-                        rect.render_widget(widget, chunk);
+                    for (ta, chunk) in text_areas.iter().zip(layout_cols.iter()) {
+                        frame.render_widget(&ta.text_area, *chunk);
                     }
                     let helper_text = if !add_given_ok {
                         get_add_err_text()
                     } else {
                         get_add_ok_text()
                     };
-                    rect.render_widget(helper_text, cols[1]);
+                    frame.render_widget(helper_text, cols[1]);
                 }
             }
-            rect.render_widget(footer, chunks[2]);
+            frame.render_widget(footer, chunks[2]);
         })?;
 
         match rx.recv()? {
@@ -519,8 +471,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     _,
                     _,
                 ) => {
-                    disable_raw_mode()?;
-                    terminal.show_cursor()?;
                     break;
                 }
 
@@ -575,7 +525,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     ActiveBlock::Event,
                     ActivePopUp::None,
                 ) => {
-                    if let Ok(e) = read_topics_from_db(&conn) {
+                    if let Ok(e) = read_topics_from_db(conn) {
                         if !e.is_empty() {
                             let selected = topic_list_state.selected().unwrap_or(0);
                             if selected >= e.len() - 1 {
@@ -595,7 +545,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     ActiveBlock::Event,
                     ActivePopUp::None,
                 ) => {
-                    if let Ok(e) = read_topics_from_db(&conn) {
+                    if let Ok(e) = read_topics_from_db(conn) {
                         if !e.is_empty() {
                             let selected = topic_list_state.selected().unwrap_or(0);
                             if selected > 0 {
@@ -616,11 +566,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     ActiveBlock::Event,
                     ActivePopUp::None,
                 ) => {
-                    if let Ok(e) = read_topics_from_db(&conn) {
+                    if let Ok(e) = read_topics_from_db(conn) {
                         if !e.is_empty() {
                             if let Some(sel_topic) = e.get(topic_list_state.selected().unwrap_or(0))
                             {
-                                item_count = read_items_count_from_db(&conn, &sel_topic.name)?;
+                                item_count = read_items_count_from_db(conn, &sel_topic.name)?;
                                 if item_count > 0 {
                                     active_block = ActiveBlock::InstanceBlock;
                                     item_list_state.select(Some(0));
@@ -651,9 +601,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     ActiveBlock::Event,
                     ActivePopUp::Delete,
                 ) => {
-                    delete_topic(&conn, &selected_topic)?;
+                    delete_topic(conn, &selected_topic)?;
                     active_popup = ActivePopUp::None;
-                    if let Ok(e) = read_topics_from_db(&conn) {
+                    if let Ok(e) = read_topics_from_db(conn) {
                         if e.is_empty() {
                             topic_list_state.select(None);
                         } else if let Some(selected) = topic_list_state.selected() {
@@ -787,7 +737,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     ActiveBlock::InstanceBlock,
                     ActivePopUp::Update,
                 ) => {
-                    update_item(&conn, &selected_item)?;
+                    update_item(conn, &selected_item)?;
                     active_popup = ActivePopUp::None;
                 }
 
@@ -801,13 +751,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     ActiveBlock::InstanceBlock,
                     ActivePopUp::Delete,
                 ) => {
-                    delete_item(&conn, &selected_item)?;
+                    delete_item(conn, &selected_item)?;
                     active_popup = ActivePopUp::None;
-                    if let Ok(e) = read_topics_from_db(&conn) {
+                    if let Ok(e) = read_topics_from_db(conn) {
                         if !e.is_empty() {
                             if let Some(sel_topic) = e.get(topic_list_state.selected().unwrap_or(0))
                             {
-                                item_count = read_items_count_from_db(&conn, &sel_topic.name)?;
+                                item_count = read_items_count_from_db(conn, &sel_topic.name)?;
                                 if item_count == 0 {
                                     active_block = ActiveBlock::Event;
                                 } else if let Some(selected) = item_list_state.selected() {
@@ -843,8 +793,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     ActivePopUp::None,
                 ) => {
                     if which + 1 >= text_areas.len() {
-                        if add_given_ok {
-                            insert_into_db(&conn, &mut text_areas)?;
+                        if let Some(new_item) = new_item_from_text_areas(&text_areas) {
+                            insert_item(conn, &new_item)?;
+                            reset_text_areas(&mut text_areas);
                             add_given_ok = validate_text_areas(&text_areas);
                             which = 0;
                         }
@@ -880,4 +831,69 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(isrecurring: u8, percentage: u8, timesfinished: u32) -> Item {
+        Item {
+            isrecurring,
+            percentage,
+            timesfinished,
+            ..Item::default()
+        }
+    }
+
+    #[test]
+    fn one_off_item_finishes_at_100() {
+        let mut it = item(0, 98, 0);
+        it.increment_one();
+        assert_eq!((it.percentage, it.timesfinished), (99, 0));
+        it.increment_one();
+        assert_eq!((it.percentage, it.timesfinished), (100, 1));
+        it.increment_one();
+        assert_eq!((it.percentage, it.timesfinished), (100, 1));
+        it.decrement_one();
+        assert_eq!((it.percentage, it.timesfinished), (99, 0));
+    }
+
+    #[test]
+    fn recurring_item_rolls_over_to_zero() {
+        // Regression: rolling over used to set the progress to 1%.
+        let mut it = item(1, 99, 2);
+        it.increment_one();
+        assert_eq!((it.percentage, it.timesfinished), (0, 3));
+        it.decrement_one();
+        assert_eq!((it.percentage, it.timesfinished), (99, 2));
+    }
+
+    #[test]
+    fn progress_never_goes_below_zero() {
+        let mut it = item(1, 0, 0);
+        it.decrement_one();
+        assert_eq!((it.percentage, it.timesfinished), (0, 0));
+        let mut it = item(0, 0, 0);
+        it.decrement_one();
+        assert_eq!((it.percentage, it.timesfinished), (0, 0));
+    }
+
+    #[test]
+    fn finish_once() {
+        let mut it = item(0, 30, 0);
+        it.finish_once();
+        assert_eq!((it.percentage, it.timesfinished), (100, 1));
+        let mut it = item(1, 30, 4);
+        it.finish_once();
+        assert_eq!((it.percentage, it.timesfinished), (0, 5));
+    }
+
+    #[test]
+    fn progress_bar_has_fixed_width() {
+        for p in [0, 1, 50, 99, 100] {
+            assert_eq!(item(0, p, 0).get_dot_vec().chars().count(), 20);
+        }
+        assert_eq!(item(0, 50, 0).get_dot_vec().matches('█').count(), 10);
+    }
 }

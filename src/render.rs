@@ -1,9 +1,9 @@
 use rusqlite::Connection;
 
-use tui::{
-    layout::{Alignment, Constraint, Direction, Layout, Rect},
+use ratatui::{
+    layout::{Alignment, Constraint, Flex, Layout, Rect},
     style::{Color, Modifier, Style},
-    text::{Span, Spans},
+    text::{Line, Span},
     widgets::{
         Block, BorderType, Borders, Cell, List, ListItem, ListState, Paragraph, Row, Table,
         TableState,
@@ -12,24 +12,24 @@ use tui::{
 
 use super::db::{read_items_from_db, read_topics_from_db};
 use super::{Item, Topic};
-use crate::{ActiveBlock, Confirm};
+use crate::ActiveBlock;
 
 pub fn render_home<'a>() -> Paragraph<'a> {
     let home = Paragraph::new(vec![
-        Spans::from(vec![Span::raw("")]),
-        Spans::from(vec![Span::raw("")]),
-        Spans::from(vec![Span::styled(
+        Line::from(vec![Span::raw("")]),
+        Line::from(vec![Span::raw("")]),
+        Line::from(vec![Span::styled(
             "Finish It!",
             Style::default()
                 .fg(Color::LightRed)
                 .add_modifier(Modifier::BOLD),
         )]),
-        Spans::from(vec![Span::raw("")]),
-        Spans::from(vec![Span::raw(
+        Line::from(vec![Span::raw("")]),
+        Line::from(vec![Span::raw(
             "A TUI application to track your progress in any one time or recurring task.",
         )]),
-        Spans::from(vec![Span::raw("")]),
-        Spans::from(vec![
+        Line::from(vec![Span::raw("")]),
+        Line::from(vec![
             Span::raw("Use the "),
             Span::styled(
                 "Topics tab (Alt+t or Home)",
@@ -39,8 +39,8 @@ pub fn render_home<'a>() -> Paragraph<'a> {
             ),
             Span::raw(" to track, modify or delete your Topics and Items"),
         ]),
-        Spans::from(vec![Span::raw("")]),
-        Spans::from(vec![
+        Line::from(vec![Span::raw("")]),
+        Line::from(vec![
             Span::raw("Use the "),
             Span::styled(
                 "Add tab (Alt+a or Insert)",
@@ -50,8 +50,8 @@ pub fn render_home<'a>() -> Paragraph<'a> {
             ),
             Span::raw(" to add new Topics and/or Items"),
         ]),
-        Spans::from(vec![Span::raw("")]),
-        Spans::from(vec![
+        Line::from(vec![Span::raw("")]),
+        Line::from(vec![
             Span::raw("Use the "),
             Span::styled(
                 "Quit tab (Alt+q or End)",
@@ -94,7 +94,7 @@ pub fn render_topics<'a>(
     let items: Vec<_> = event_list
         .iter()
         .map(|item| {
-            ListItem::new(Spans::from(vec![Span::styled(
+            ListItem::new(Line::from(vec![Span::styled(
                 item.name.clone(),
                 Style::default(),
             )]))
@@ -125,14 +125,11 @@ pub fn render_topics<'a>(
 
     let mut rows: Vec<Row<'a>> = Vec::new();
     for item in item_list {
-        // rows.push(Row::new(item.as_cells()));
         rows.push(Row::new(vec![
             Cell::from(Span::raw(item.id.to_string())),
             Cell::from(Span::raw(item.name.to_string())),
             Cell::from(Span::raw(item.get_dot_vec())),
-            Cell::from(Span::raw(Confirm::get_confirm_str(
-                &item.isrecurring.to_string(),
-            ))),
+            Cell::from(Span::raw(if item.isrecurring == 1 { "Y" } else { "N" })),
             Cell::from(Span::raw(item.percentage.to_string())),
             Cell::from(Span::raw(item.timesfinished.to_string())),
             Cell::from(Span::raw(item.days_left())),
@@ -140,7 +137,20 @@ pub fn render_topics<'a>(
         ]));
     }
 
-    let item_detail = Table::new(rows)
+    // Fixed columns sized to their headers (and the 20-cell progress bar);
+    // the name gets whatever is left.
+    let widths = [
+        Constraint::Length(4),
+        Constraint::Fill(1),
+        Constraint::Length(20),
+        Constraint::Length(10),
+        Constraint::Length(11),
+        Constraint::Length(11),
+        Constraint::Length(9),
+        Constraint::Length(10),
+    ];
+
+    let item_detail = Table::new(rows, widths)
         .header(Row::new(vec![
             Cell::from(Span::styled(
                 "ID",
@@ -167,7 +177,7 @@ pub fn render_topics<'a>(
                 Style::default().add_modifier(Modifier::BOLD),
             )),
             Cell::from(Span::styled(
-                "Day Limit",
+                "Days Left",
                 Style::default().add_modifier(Modifier::BOLD),
             )),
             Cell::from(Span::styled(
@@ -182,17 +192,7 @@ pub fn render_topics<'a>(
                 .title("Items")
                 .border_type(BorderType::Plain),
         )
-        .widths(&[
-            Constraint::Percentage(5),
-            Constraint::Percentage(25),
-            Constraint::Percentage(15),
-            Constraint::Percentage(10),
-            Constraint::Percentage(10),
-            Constraint::Percentage(10),
-            Constraint::Percentage(10),
-            Constraint::Percentage(15),
-        ])
-        .highlight_style(
+        .row_highlight_style(
             Style::default()
                 .bg(table_highlight)
                 .fg(Color::Black)
@@ -202,28 +202,14 @@ pub fn render_topics<'a>(
     (list, selected_item, selected_event, item_detail)
 }
 
-pub fn centered_rect(percent_x: u16, percent_y: u16, r: Rect) -> Rect {
-    let popup_layout = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints(
-            [
-                Constraint::Percentage((100 - percent_y) / 2),
-                Constraint::Percentage(percent_y),
-                Constraint::Percentage((100 - percent_y) / 2),
-            ]
-            .as_ref(),
-        )
-        .split(r);
-
-    Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints(
-            [
-                Constraint::Percentage((100 - percent_x) / 2),
-                Constraint::Percentage(percent_x),
-                Constraint::Percentage((100 - percent_x) / 2),
-            ]
-            .as_ref(),
-        )
-        .split(popup_layout[1])[1]
+/// A popup `percent_x` wide and `height` rows tall, centered in `r`.
+/// A fixed height keeps every line of the popup visible on short terminals.
+pub fn centered_popup(percent_x: u16, height: u16, r: Rect) -> Rect {
+    let [area] = Layout::vertical([Constraint::Length(height)])
+        .flex(Flex::Center)
+        .areas(r);
+    let [area] = Layout::horizontal([Constraint::Percentage(percent_x)])
+        .flex(Flex::Center)
+        .areas(area);
+    area
 }
