@@ -85,3 +85,8 @@ the Topics tab shows how many days are left.
 ### Deleting Topic
 
 <img src="https://raw.githubusercontent.com/nullscry/finish-it/main/assets/delete_topic.svg" alt="Screenshot of Delete Topic Popup in Topics Tab">
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
+[MIT license](LICENSE-MIT), at your option.

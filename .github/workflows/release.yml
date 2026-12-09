@@ -63,7 +63,7 @@ jobs:
         run: |
           pkg="$BIN_NAME-$GITHUB_REF_NAME-${{ matrix.build }}"
           mkdir -p "$pkg" dist
-          cp README.md LICENSE.md "$pkg/"
+          cp README.md LICENSE-MIT LICENSE-APACHE "$pkg/"
           if [ "${{ runner.os }}" = "Windows" ]; then
             cp "target/${{ matrix.target }}/release/$BIN_NAME.exe" "$pkg/"
             7z a "dist/$pkg.zip" "$pkg"

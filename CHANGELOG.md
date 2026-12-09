@@ -20,6 +20,7 @@
 
 ### Changed
 
+- Relicensed from GPL-3.0 to MIT OR Apache-2.0.
 - Moved from tui-rs to ratatui 0.30 and from tui-textarea to ratatui-textarea.
 - Rust edition 2024.
 - The Items table drops the internal ID column and fits an 80-column terminal.
