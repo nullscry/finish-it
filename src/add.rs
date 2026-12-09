@@ -1,16 +1,16 @@
 use std::str::FromStr;
 
-use tui_textarea::{CursorMove, TextArea};
+use ratatui_textarea::{CursorMove, TextArea};
 
 use ratatui::{
     layout::Alignment,
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, BorderType, Borders, Paragraph},
+    widgets::{Block, BorderType, Borders, Paragraph, Wrap},
 };
 
-use crate::db::NewItem;
 use crate::Confirm;
+use crate::db::NewItem;
 pub enum AreaType {
     UInt,
     Percentage,
@@ -241,13 +241,16 @@ pub fn get_add_err_text() -> Paragraph<'static> {
     ];
     let err_color = Color::LightRed;
 
-    Paragraph::new(err_text).alignment(Alignment::Center).block(
-        Block::default()
-            .borders(Borders::ALL)
-            .style(Style::default().fg(err_color))
-            .title("Instructions")
-            .border_type(BorderType::Plain),
-    )
+    Paragraph::new(err_text)
+        .wrap(Wrap { trim: true })
+        .alignment(Alignment::Center)
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .style(Style::default().fg(err_color))
+                .title("Instructions")
+                .border_type(BorderType::Plain),
+        )
 }
 
 pub fn get_add_ok_text() -> Paragraph<'static> {
@@ -257,22 +260,29 @@ pub fn get_add_ok_text() -> Paragraph<'static> {
         Line::from(vec![Span::raw("Everything is in order!")]),
         Line::from(vec![Span::raw("")]),
         Line::from(vec![Span::raw("")]),
-        Line::from(vec![Span::raw("Confirm your item by pressing the Enter key when the last box is selected.")]),
+        Line::from(vec![Span::raw(
+            "Confirm your item by pressing the Enter key when the last box is selected.",
+        )]),
         Line::from(vec![Span::raw("")]),
         Line::from(vec![Span::raw("")]),
-        Line::from(vec![Span::raw("You can see your new addition by going back to the Topics tab (Alt+t or Home) after adding it.")]),
+        Line::from(vec![Span::raw(
+            "You can see your new addition by going back to the Topics tab (Alt+t or Home) after adding it.",
+        )]),
         Line::from(vec![Span::raw("")]),
         Line::from(vec![Span::raw("")]),
     ];
     let ok_color = Color::LightGreen;
 
-    Paragraph::new(ok_text).alignment(Alignment::Center).block(
-        Block::default()
-            .borders(Borders::ALL)
-            .style(Style::default().fg(ok_color))
-            .title("Instructions")
-            .border_type(BorderType::Plain),
-    )
+    Paragraph::new(ok_text)
+        .wrap(Wrap { trim: true })
+        .alignment(Alignment::Center)
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .style(Style::default().fg(ok_color))
+                .title("Instructions")
+                .border_type(BorderType::Plain),
+        )
 }
 
 #[cfg(test)]

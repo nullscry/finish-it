@@ -62,26 +62,26 @@ the Topics tab shows how many days are left.
 
 ## Home Tab
 
-<img src="https://raw.githubusercontent.com/nullscry/finish-it/main/assets/home_tab.jpg" alt="Screenshot of Home Tab">
+<img src="https://raw.githubusercontent.com/nullscry/finish-it/main/assets/home_tab.svg" alt="Screenshot of Home Tab">
 
 ## Topics Tab
 
-<img src="https://raw.githubusercontent.com/nullscry/finish-it/main/assets/topics_tab.jpg" alt="Screenshot of Topics Tab">
+<img src="https://raw.githubusercontent.com/nullscry/finish-it/main/assets/topics_tab.svg" alt="Screenshot of Topics Tab">
 
 ## Add Tab
 
-<img src="https://raw.githubusercontent.com/nullscry/finish-it/main/assets/add_tab.jpg" alt="Screenshot of Add Tab">
+<img src="https://raw.githubusercontent.com/nullscry/finish-it/main/assets/add_tab.svg" alt="Screenshot of Add Tab">
 
 ## Updating Progress
 
-<img src="https://raw.githubusercontent.com/nullscry/finish-it/main/assets/update_tab.jpg" alt="Screenshot of Update Popup in Topics Tab">
+<img src="https://raw.githubusercontent.com/nullscry/finish-it/main/assets/update_tab.svg" alt="Screenshot of Update Popup in Topics Tab">
 
 ## Deleting
 
 ### Deleting Item
 
-<img src="https://raw.githubusercontent.com/nullscry/finish-it/main/assets/delete_item.jpg" alt="Screenshot of Delete Item Popup in Topics Tab">
+<img src="https://raw.githubusercontent.com/nullscry/finish-it/main/assets/delete_item.svg" alt="Screenshot of Delete Item Popup in Topics Tab">
 
 ### Deleting Topic
 
-<img src="https://raw.githubusercontent.com/nullscry/finish-it/main/assets/delete_topic.jpg" alt="Screenshot of Delete Topic Popup in Topics Tab">
+<img src="https://raw.githubusercontent.com/nullscry/finish-it/main/assets/delete_topic.svg" alt="Screenshot of Delete Topic Popup in Topics Tab">

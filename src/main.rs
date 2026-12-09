@@ -1,11 +1,11 @@
 use chrono::prelude::*;
 use ratatui::{
+    DefaultTerminal,
     crossterm::event::{self, Event as CEvent, KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
     layout::{Alignment, Constraint, Direction, Layout},
     style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::{Block, BorderType, Borders, Clear, ListState, Paragraph, TableState, Tabs, Wrap},
-    DefaultTerminal,
 };
 use rusqlite::Connection;
 use std::path::Path;
@@ -99,9 +99,10 @@ impl FromStr for Confirm {
 }
 
 impl Item {
-    pub fn get_dot_vec(&self) -> String {
-        let filled = (self.percentage.min(100) / 5) as usize;
-        ["█".repeat(filled), "░".repeat(20 - filled)].concat()
+    /// A progress bar `width` cells wide, e.g. `█████░░░░░` for 50%.
+    pub fn progress_bar(&self, width: usize) -> String {
+        let filled = usize::from(self.percentage.min(100)) * width / 100;
+        ["█".repeat(filled), "░".repeat(width - filled)].concat()
     }
 
     fn increment_one(&mut self) {
@@ -171,7 +172,7 @@ impl Item {
             Line::from(vec![Span::raw("")]),
             Line::from(vec![Span::raw(format!(
                 "{} : {}",
-                self.get_dot_vec(),
+                self.progress_bar(20),
                 self.percentage
             ))]),
             Line::from(vec![Span::raw(format!(
@@ -278,12 +279,12 @@ fn run(
                 .checked_sub(last_tick.elapsed())
                 .unwrap_or_else(|| Duration::from_secs(0));
 
-            if event::poll(timeout).expect("poll works") {
-                if let CEvent::Key(key) = event::read().expect("can read events") {
-                    // Windows also reports key releases; only act on presses.
-                    if key.kind == KeyEventKind::Press && tx.send(Event::Input(key)).is_err() {
-                        return;
-                    }
+            if event::poll(timeout).expect("poll works")
+                && let CEvent::Key(key) = event::read().expect("can read events")
+            {
+                // Windows also reports key releases; only act on presses.
+                if key.kind == KeyEventKind::Press && tx.send(Event::Input(key)).is_err() {
+                    return;
                 }
             }
 
@@ -335,14 +336,18 @@ fn run(
                 )
                 .split(size);
 
-            let footer = Paragraph::new("Highlight an Item and hit Enter to edit its progress. Hit Delete key on selected Item or Topic to delete them.")
+            let keys = match active_menu_item {
+                MenuItem::Add => "Enter: next box   Esc: previous box   Alt+t: back to Topics",
+                _ => "Enter: update progress   Delete: delete item or topic   Alt+q: quit",
+            };
+            let footer = Paragraph::new(keys)
                 .style(Style::default().fg(Color::LightYellow))
                 .alignment(Alignment::Center)
                 .block(
                     Block::default()
                         .borders(Borders::ALL)
                         .style(Style::default().fg(Color::White))
-                        .title("Updating Progress")
+                        .title("Keys")
                         .border_type(BorderType::Plain),
                 );
 
@@ -380,7 +385,8 @@ fn run(
                             [Constraint::Percentage(20), Constraint::Percentage(80)].as_ref(),
                         )
                         .split(chunks[1]);
-                    let (left, selected_item_, selected_topic_, right) = render_topics(&topic_list_state, &item_list_state, conn, &active_block);
+                    let (left, selected_item_, selected_topic_, right) =
+                        render_topics(&topic_list_state, &item_list_state, conn, &active_block);
 
                     frame.render_stateful_widget(left, topic_chunks[0], &mut topic_list_state);
                     frame.render_stateful_widget(right, topic_chunks[1], &mut item_list_state);
@@ -418,11 +424,7 @@ fn run(
                     let cols = Layout::default()
                         .direction(Direction::Horizontal)
                         .constraints(
-                            [
-                                Constraint::Percentage(50),
-                                Constraint::Percentage(50),
-                            ]
-                            .as_ref(),
+                            [Constraint::Percentage(50), Constraint::Percentage(50)].as_ref(),
                         )
                         .split(chunks[1]);
                     let layout_cols = Layout::default()
@@ -523,14 +525,14 @@ fn run(
                     ActiveBlock::Event,
                     ActivePopUp::None,
                 ) => {
-                    if let Ok(e) = read_topics_from_db(conn) {
-                        if !e.is_empty() {
-                            let selected = topic_list_state.selected().unwrap_or(0);
-                            if selected >= e.len() - 1 {
-                                topic_list_state.select(Some(0));
-                            } else {
-                                topic_list_state.select(Some(selected + 1));
-                            }
+                    if let Ok(e) = read_topics_from_db(conn)
+                        && !e.is_empty()
+                    {
+                        let selected = topic_list_state.selected().unwrap_or(0);
+                        if selected >= e.len() - 1 {
+                            topic_list_state.select(Some(0));
+                        } else {
+                            topic_list_state.select(Some(selected + 1));
                         }
                     }
                 }
@@ -543,14 +545,14 @@ fn run(
                     ActiveBlock::Event,
                     ActivePopUp::None,
                 ) => {
-                    if let Ok(e) = read_topics_from_db(conn) {
-                        if !e.is_empty() {
-                            let selected = topic_list_state.selected().unwrap_or(0);
-                            if selected > 0 {
-                                topic_list_state.select(Some(selected - 1));
-                            } else {
-                                topic_list_state.select(Some(e.len() - 1));
-                            }
+                    if let Ok(e) = read_topics_from_db(conn)
+                        && !e.is_empty()
+                    {
+                        let selected = topic_list_state.selected().unwrap_or(0);
+                        if selected > 0 {
+                            topic_list_state.select(Some(selected - 1));
+                        } else {
+                            topic_list_state.select(Some(e.len() - 1));
                         }
                     }
                 }
@@ -564,16 +566,14 @@ fn run(
                     ActiveBlock::Event,
                     ActivePopUp::None,
                 ) => {
-                    if let Ok(e) = read_topics_from_db(conn) {
-                        if !e.is_empty() {
-                            if let Some(sel_topic) = e.get(topic_list_state.selected().unwrap_or(0))
-                            {
-                                item_count = read_items_count_from_db(conn, &sel_topic.name)?;
-                                if item_count > 0 {
-                                    active_block = ActiveBlock::InstanceBlock;
-                                    item_list_state.select(Some(0));
-                                }
-                            }
+                    if let Ok(e) = read_topics_from_db(conn)
+                        && !e.is_empty()
+                        && let Some(sel_topic) = e.get(topic_list_state.selected().unwrap_or(0))
+                    {
+                        item_count = read_items_count_from_db(conn, &sel_topic.name)?;
+                        if item_count > 0 {
+                            active_block = ActiveBlock::InstanceBlock;
+                            item_list_state.select(Some(0));
                         }
                     }
                 }
@@ -604,10 +604,10 @@ fn run(
                     if let Ok(e) = read_topics_from_db(conn) {
                         if e.is_empty() {
                             topic_list_state.select(None);
-                        } else if let Some(selected) = topic_list_state.selected() {
-                            if selected >= e.len() {
-                                topic_list_state.select(Some(e.len() - 1));
-                            }
+                        } else if let Some(selected) = topic_list_state.selected()
+                            && selected >= e.len()
+                        {
+                            topic_list_state.select(Some(e.len() - 1));
                         }
                     }
                 }
@@ -622,13 +622,13 @@ fn run(
                     ActiveBlock::InstanceBlock,
                     ActivePopUp::None,
                 ) => {
-                    if let Some(selected) = item_list_state.selected() {
-                        if item_count > 0 {
-                            if selected >= item_count - 1 {
-                                item_list_state.select(Some(0));
-                            } else {
-                                item_list_state.select(Some(selected + 1));
-                            }
+                    if let Some(selected) = item_list_state.selected()
+                        && item_count > 0
+                    {
+                        if selected >= item_count - 1 {
+                            item_list_state.select(Some(0));
+                        } else {
+                            item_list_state.select(Some(selected + 1));
                         }
                     }
                 }
@@ -641,13 +641,13 @@ fn run(
                     ActiveBlock::InstanceBlock,
                     ActivePopUp::None,
                 ) => {
-                    if let Some(selected) = item_list_state.selected() {
-                        if item_count > 0 {
-                            if selected > 0 {
-                                item_list_state.select(Some(selected - 1));
-                            } else {
-                                item_list_state.select(Some(item_count - 1));
-                            }
+                    if let Some(selected) = item_list_state.selected()
+                        && item_count > 0
+                    {
+                        if selected > 0 {
+                            item_list_state.select(Some(selected - 1));
+                        } else {
+                            item_list_state.select(Some(item_count - 1));
                         }
                     }
                 }
@@ -751,19 +751,17 @@ fn run(
                 ) => {
                     delete_item(conn, &selected_item)?;
                     active_popup = ActivePopUp::None;
-                    if let Ok(e) = read_topics_from_db(conn) {
-                        if !e.is_empty() {
-                            if let Some(sel_topic) = e.get(topic_list_state.selected().unwrap_or(0))
-                            {
-                                item_count = read_items_count_from_db(conn, &sel_topic.name)?;
-                                if item_count == 0 {
-                                    active_block = ActiveBlock::Event;
-                                } else if let Some(selected) = item_list_state.selected() {
-                                    if selected >= item_count {
-                                        item_list_state.select(Some(item_count - 1));
-                                    }
-                                }
-                            }
+                    if let Ok(e) = read_topics_from_db(conn)
+                        && !e.is_empty()
+                        && let Some(sel_topic) = e.get(topic_list_state.selected().unwrap_or(0))
+                    {
+                        item_count = read_items_count_from_db(conn, &sel_topic.name)?;
+                        if item_count == 0 {
+                            active_block = ActiveBlock::Event;
+                        } else if let Some(selected) = item_list_state.selected()
+                            && selected >= item_count
+                        {
+                            item_list_state.select(Some(item_count - 1));
                         }
                     }
                 }
@@ -889,9 +887,13 @@ mod tests {
 
     #[test]
     fn progress_bar_has_fixed_width() {
-        for p in [0, 1, 50, 99, 100] {
-            assert_eq!(item(0, p, 0).get_dot_vec().chars().count(), 20);
+        for width in [10, 20] {
+            for p in [0, 1, 50, 99, 100] {
+                assert_eq!(item(0, p, 0).progress_bar(width).chars().count(), width);
+            }
         }
-        assert_eq!(item(0, 50, 0).get_dot_vec().matches('█').count(), 10);
+        assert_eq!(item(0, 50, 0).progress_bar(10), "█████░░░░░");
+        assert_eq!(item(0, 99, 0).progress_bar(10), "█████████░");
+        assert_eq!(item(0, 100, 0).progress_bar(10), "██████████");
     }
 }

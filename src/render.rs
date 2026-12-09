@@ -15,7 +15,7 @@ use super::{Item, Topic};
 use crate::ActiveBlock;
 
 pub fn render_home<'a>() -> Paragraph<'a> {
-    let home = Paragraph::new(vec![
+    Paragraph::new(vec![
         Line::from(vec![Span::raw("")]),
         Line::from(vec![Span::raw("")]),
         Line::from(vec![Span::styled(
@@ -69,8 +69,7 @@ pub fn render_home<'a>() -> Paragraph<'a> {
             .style(Style::default().fg(Color::White))
             .title("Home")
             .border_type(BorderType::Plain),
-    );
-    home
+    )
 }
 
 pub fn render_topics<'a>(
@@ -123,68 +122,43 @@ pub fn render_topics<'a>(
         None => Item::default(),
     };
 
-    let mut rows: Vec<Row<'a>> = Vec::new();
-    for item in item_list {
-        rows.push(Row::new(vec![
-            Cell::from(Span::raw(item.id.to_string())),
-            Cell::from(Span::raw(item.name.to_string())),
-            Cell::from(Span::raw(item.get_dot_vec())),
-            Cell::from(Span::raw(if item.isrecurring == 1 { "Y" } else { "N" })),
-            Cell::from(Span::raw(item.percentage.to_string())),
-            Cell::from(Span::raw(item.timesfinished.to_string())),
-            Cell::from(Span::raw(item.days_left())),
-            Cell::from(Span::raw(item.created.date_naive().to_string())),
-        ]));
-    }
+    let rows = item_list.iter().map(|item| {
+        Row::new([
+            Cell::from(item.name.clone()),
+            // Its own color keeps the bar visible on the highlighted row.
+            Cell::from(item.progress_bar(10)).style(Style::default().fg(Color::Green)),
+            Cell::from(if item.isrecurring == 1 { "Yes" } else { "No" }),
+            Cell::from(item.percentage.to_string()),
+            Cell::from(item.timesfinished.to_string()),
+            Cell::from(item.days_left()),
+            Cell::from(item.created.date_naive().to_string()),
+        ])
+    });
 
-    // Fixed columns sized to their headers (and the 20-cell progress bar);
-    // the name gets whatever is left.
+    // Fixed columns sized to their headers (and the 10-cell progress bar);
+    // the name gets whatever is left, so it stays readable at 80 columns.
     let widths = [
-        Constraint::Length(4),
         Constraint::Fill(1),
-        Constraint::Length(20),
         Constraint::Length(10),
-        Constraint::Length(11),
-        Constraint::Length(11),
+        Constraint::Length(7),
+        Constraint::Length(3),
+        Constraint::Length(4),
         Constraint::Length(9),
         Constraint::Length(10),
     ];
+    let header = Row::new([
+        "Name",
+        "Progress",
+        "Repeats",
+        "%",
+        "Done",
+        "Days Left",
+        "Created",
+    ])
+    .style(Style::default().add_modifier(Modifier::BOLD));
 
     let item_detail = Table::new(rows, widths)
-        .header(Row::new(vec![
-            Cell::from(Span::styled(
-                "ID",
-                Style::default().add_modifier(Modifier::BOLD),
-            )),
-            Cell::from(Span::styled(
-                "Name",
-                Style::default().add_modifier(Modifier::BOLD),
-            )),
-            Cell::from(Span::styled(
-                "Progress",
-                Style::default().add_modifier(Modifier::BOLD),
-            )),
-            Cell::from(Span::styled(
-                "Recurring?",
-                Style::default().add_modifier(Modifier::BOLD),
-            )),
-            Cell::from(Span::styled(
-                "Completed %",
-                Style::default().add_modifier(Modifier::BOLD),
-            )),
-            Cell::from(Span::styled(
-                "Completed #",
-                Style::default().add_modifier(Modifier::BOLD),
-            )),
-            Cell::from(Span::styled(
-                "Days Left",
-                Style::default().add_modifier(Modifier::BOLD),
-            )),
-            Cell::from(Span::styled(
-                "Created At",
-                Style::default().add_modifier(Modifier::BOLD),
-            )),
-        ]))
+        .header(header)
         .block(
             Block::default()
                 .borders(Borders::ALL)
@@ -217,9 +191,9 @@ pub fn centered_popup(percent_x: u16, height: u16, r: Rect) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::{init_schema, insert_item, NewItem};
     use crate::Item;
-    use ratatui::{backend::TestBackend, widgets::Clear, Terminal};
+    use crate::db::{NewItem, init_schema, insert_item};
+    use ratatui::{Terminal, backend::TestBackend, widgets::Clear};
 
     /// Draw with `draw` on a `width` x `height` test terminal and return the
     /// screen as text, one line per row.
@@ -236,16 +210,16 @@ mod tests {
     }
 
     #[test]
-    fn items_table_shows_full_headers_and_progress_bar() {
-        // Regression: percentage-based column widths truncated "Completed #"
-        // and cut the 20-cell progress bar short.
+    fn items_table_fits_common_terminal_widths() {
+        // Regression: fixed-size columns used to leave no room for the item
+        // name below ~140 columns, and percentage widths cut off headers.
         let conn = Connection::open_in_memory().unwrap();
         init_schema(&conn).unwrap();
         insert_item(
             &conn,
             &NewItem {
                 topic: "Books".into(),
-                name: "Dune".into(),
+                name: "Dune Messiah".into(),
                 isrecurring: false,
                 percentage: 100,
                 timesfinished: 1,
@@ -258,23 +232,32 @@ mod tests {
         let mut items = TableState::default();
         items.select(Some(0));
 
-        let text = screen(100, 6, |frame| {
-            let (_, _, _, table) =
-                render_topics(&topics, &items, &conn, &ActiveBlock::InstanceBlock);
-            frame.render_stateful_widget(table, frame.area(), &mut items);
-        });
-
-        for header in [
-            "Recurring?",
-            "Completed %",
-            "Completed #",
-            "Days Left",
-            "Created At",
-        ] {
-            assert!(text.contains(header), "missing {header:?} in\n{text}");
+        for width in [80, 100, 140] {
+            let text = screen(width, 6, |frame| {
+                // The same split as the Topics tab.
+                let [_, right] =
+                    Layout::horizontal([Constraint::Percentage(20), Constraint::Percentage(80)])
+                        .areas(frame.area());
+                let (_, _, _, table) =
+                    render_topics(&topics, &items, &conn, &ActiveBlock::InstanceBlock);
+                frame.render_stateful_widget(table, right, &mut items);
+            });
+            for expected in [
+                "Name",
+                "Progress",
+                "Repeats",
+                "Done",
+                "Days Left",
+                "Created",
+                "Dune Messiah",
+                "██████████",
+            ] {
+                assert!(
+                    text.contains(expected),
+                    "{width} wide: missing {expected:?}\n{text}"
+                );
+            }
         }
-        assert!(text.contains("Dune"), "{text}");
-        assert!(text.contains(&"█".repeat(20)), "{text}");
     }
 
     #[test]
