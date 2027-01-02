@@ -13,7 +13,7 @@ exclude = [".github/", "assets/", ".gitignore"]
 [dependencies]
 ratatui = "0.30"
 ratatui-textarea = "0.9"
-rusqlite = { version = "0.43", features = ["bundled", "chrono"] }
+rusqlite = { version = "0.44", features = ["bundled", "chrono"] }
 chrono = "0.4"
 dirs = "7"
 
